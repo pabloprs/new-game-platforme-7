@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>SAMURAI ZENITH: SEKIRO EDITION</title>
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        body { margin: 0; background: #000; overflow: hidden; font-family: 'Cinzel', serif; color: white; }
+        #ui { position: absolute; top: 20px; left: 20px; z-index: 10; pointer-events: none; text-shadow: 1px 1px 2px black; }
+        .bar-container { width: 350px; height: 18px; background: #111; border: 1px solid #444; border-radius: 4px; overflow: hidden; margin: 5px 0; }
+        .fill { height: 100%; transition: width 0.3s; }
+        #hp { background: linear-gradient(90deg, #ff1e1e, #800); }
+        #mp { background: linear-gradient(90deg, #1e90ff, #004); }
+        #skill-menu { 
+            position: absolute; right: -400px; top: 0; width: 350px; height: 100%; 
+            background: rgba(10, 0, 0, 0.95); border-left: 3px solid gold; padding: 25px;
+            transition: 0.5s; z-index: 1000; box-sizing: border-box;
+        }
+        #skill-menu.active { right: 0; pointer-events: auto; }
+        .skill-card { background: #1a1a1a; border: 1px solid gold; padding: 15px; margin: 15px 0; cursor: pointer; text-align: center; color: gold; font-weight: bold;}
+        .skill-card:hover { background: gold; color: black; }
+        #game-over { position: absolute; inset: 0; background: rgba(0,0,0,0.95); display: none; flex-direction: column; align-items: center; justify-content: center; z-index: 2000; }
+        .btn { padding: 15px 40px; background: none; color: gold; border: 2px solid gold; cursor: pointer; font-family: 'Cinzel'; font-size: 16px; }
+        .btn:hover { background: gold; color: black; }
+        #mode-indicator { font-weight: bold; font-size: 20px; letter-spacing: 2px; text-transform: uppercase; }
+        #controls { color: gold; font-size: 11px; max-width: 500px; line-height: 1.5; margin-top: 10px; }
+        #arena-warning { position: absolute; top: 30%; width: 100%; text-align: center; font-size: 40px; color: red; font-weight: bold; text-shadow: 0 0 20px red; opacity: 0; transition: opacity 0.5s; pointer-events: none;}
+    </style>
+</head>
+<body>
+
+<div id="ui">
+    <div style="font-size: 24px; color: gold;">NIVEAU <span id="lvl-num">1</span> : <span id="lvl-name">...</span></div>
+    <div id="mode-indicator" style="color: #ff1e1e; text-shadow: 0 0 10px #ff1e1e;">SHOGUN POURPRE</div>
+    <div style="font-size: 14px;">SCORE: <span id="scr">0</span> | RECORD: <span id="high">0</span> | ÂMES: <span id="souls">0</span></div>
+    <div class="bar-container"><div id="hp" class="fill"></div></div>
+    <div class="bar-container"><div id="mp" class="fill"></div></div>
+    <div id="controls">
+        [CTRL] CHANGER MODE | [E] SOIN (MAX ZEN) | [R] ULTIME (MAX ZEN) <br>
+        MODE 1 (MÊLÉE): [SHIFT] DASH | SAUT SUR MUR & DOUBLE SAUT <br>
+        MODE 2 (TIR): [CLIC DROIT] GRAPPIN SUR POINTS VERTS
+    </div>
+</div>
+
+<div id="arena-warning">EMBUSCADE ! SURVIVEZ !</div>
+
+<div id="skill-menu">
+    <h1 style="color: gold; text-align: center;">FORGE DES ÂMES</h1>
+    <div class="skill-card" onclick="buySkill('dmg')">FORCE (10 ÂMES)</div>
+    <div class="skill-card" onclick="buySkill('life')">VITALITÉ (15 ÂMES)</div>
+    <div class="skill-card" onclick="buySkill('mana')">ZEN (20 ÂMES)</div>
+    <button class="btn" onclick="toggleMenu()" style="width:100%">RETOUR</button>
+</div>
+
+<div id="game-over">
+    <h1 style="color:#ff1e1e; font-size:60px;">MORT HONORABLE</h1>
+    <button class="btn" onclick="location.reload()">RECOMMENCER</button>
+</div>
+
+<canvas id="canvas"></canvas>
+
+<script>
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+function res() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+window.onresize = res; res();
+
+let bestScore = localStorage.getItem("zenith_high") || 0;
+document.getElementById("high").innerText = bestScore;
+
+// Joueur & Physique
+let player = { 
+    x: 100, y: 0, w: 40, h: 80, hp: 100, maxHp: 100, mp: 100, 
+    score: 0, souls: 0, kills: 0, vx: 0, vy: 0, dir: 1, 
+    state: 'idle', dash: 0, parry: 0, level: 0, diff: 1, 
+    dmgMult: 1, manaRegen: 0.3, dead: false,
+    mode: 1, jumps: 0, onGround: false, onWall: false, wallDir: 0,
+    isGrappling: false, gTarget: null
+};
+
+let camera = { x: 0, y: 0 };
+let platforms = [];
+let grapplePoints = [];
+let enemies = [];
+let projectiles = []; 
+let enemyProjectiles = []; 
+let particles = []; 
+let keys = {};
+let screenShake = 0;
+let portal = { x: 0, y: 0, w: 60, h: 100, locked: false };
+let arena = { active: false, phase: 0, triggered: false, x: 0, y: 0 };
+
+const BIOMES = [
+    { name: "FORÊT DES CRÂNES", sky: "#0a1a0a", ground: "#051405", enemy: "#2ecc71" },
+    { name: "MONTAGNE DE GLACE", sky: "#0a1a2a", ground: "#1e293b", enemy: "#00d2ff" },
+    { name: "PALAIS DU SANG", sky: "#2d0000", ground: "#110000", enemy: "#ffcc00" }
+];
+
+function toggleMenu() { document.getElementById("skill-menu").classList.toggle("active"); }
+function buySkill(type) {
+    if (type === 'dmg' && player.souls >= 10) { player.dmgMult += 0.3; player.souls -= 10; }
+    if (type === 'life' && player.souls >= 15) { player.maxHp += 50; player.hp = player.maxHp; player.souls -= 15; }
+    if (type === 'mana' && player.souls >= 20) { player.manaRegen += 0.2; player.souls -= 20; }
+}
+
+// Génération de niveau procédural (Niveaux ENCORE plus longs + Grappins)
+function generateLevel() {
+    platforms = [];
+    grapplePoints = [];
+    enemies = [];
+    projectiles = [];
+    enemyProjectiles = [];
+    
+    // Niveaux très longs
+    let levelLength = 5000 + (player.level * 1800);
+    let currentX = 0;
+    let baseHeight = 500;
+    
+    // Plateforme de départ
+    platforms.push({ x: -100, y: baseHeight, w: 400, h: 500 });
+    player.x = 100;
+    player.y = baseHeight - 10;
+    player.vx = 0;
+    player.vy = 0;
+    player.isGrappling = false;
+    
+    currentX = 400;
+    
+    // Génération procédurale
+    while (currentX < levelLength) {
+        let gap = 150 + Math.random() * 300;
+        let w = 200 + Math.random() * 400;
+        let hChange = (Math.random() - 0.5) * 400;
+        baseHeight = Math.max(200, Math.min(900, baseHeight + hChange));
+        
+        platforms.push({ x: currentX + gap, y: baseHeight, w: w, h: 800 });
+        
+        // Murs pour Wall Jump (Mode 1)
+        if (Math.random() > 0.6 && currentX > 500) {
+            platforms.push({ x: currentX + gap + w/2, y: baseHeight - 350, w: 50, h: 350 });
+        }
+
+        // Section Grappin (Points d'attache au-dessus des grands trous)
+        if (gap > 250 || Math.random() > 0.5) {
+            let gX = currentX + gap/2;
+            let gY = baseHeight - 300 - Math.random() * 200;
+            grapplePoints.push({ x: gX, y: gY });
+            
+            // Parfois une plateforme suspendue conçue pour le grappin
+            if (Math.random() > 0.5) {
+                platforms.push({ x: gX - 75, y: gY + 150, w: 150, h: 30 });
+            }
+        }
+        
+        // Apparition Ennemis
+        if (Math.random() > 0.2) {
+            enemies.push(new Oni(currentX + gap + w/2, baseHeight, w));
+        }
+        
+        currentX += gap + w;
+    }
+    
+    // ZONE DE BOSS ÉLARGIE & ARÈNE
+    platforms.push({ x: currentX, y: baseHeight, w: 1800, h: 800 }); // Zone massive
+    
+    portal.x = currentX + 1600;
+    portal.y = baseHeight - portal.h;
+    portal.locked = true; 
+    
+    arena = { active: true, phase: 0, triggered: false, x: currentX + 800, y: baseHeight };
+}
+
+function getRect(obj, isPlat = false
